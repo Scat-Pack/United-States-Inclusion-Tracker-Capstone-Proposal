@@ -5,4 +5,7 @@ Jacob Benoit will handle the backend side of this application. In charge of the 
 
 Jeremiah Jude will handle the frontend side of this application. In charge of Streamlit pages, charts, filters, CSV export, GitHub Actions CI/CD. Design work involving Architecture, dashboard, wireframes, API contract review, etc.
 
+Planning:
+We aim to create a successful application that fulfills our research. Once we finalize our data gathering, we will start the structure of code within this codespace. When it comes--
+
 
