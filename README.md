@@ -1,2 +1,2 @@
 # Global-Financial-Inclusion-Tracker-Capstone-Proposal
-The Global Financial Inclusion Tracker, a full-stack web application that is aimed to show who ise left out the formal finanical system and whether if the gap is closing or not. This is our Final Project
+The Global Financial Inclusion Tracker is a full-stack web application that is aimed at showing who is left out of the formal financial system and whether the gap is closing or not. This is our Final Project, developed by Jacon Benoit and Jeremiah Jude.
