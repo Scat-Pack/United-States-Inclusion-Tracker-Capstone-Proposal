@@ -1,4 +1,4 @@
-# Global-Financial-Inclusion-Tracker-Capstone-Proposal
+# United-States-Inclusion-Tracker-Capstone-Proposal
 The United States Inclusion Tracker is a full-stack web application that is aimed at showing who is left out of the formal financial system and whether the gap is closing or not. This is our Final Project, developed by Jacob Benoit and Jeremiah Jude.
 
 Jacob Benoit will handle the backend side of this application. In charge of the Ingestion script, Cloud Storage, Cleaning pipeline, SQLite schema, FastAPI endpoints, API tests (pytests), etc. Architecture, API endpoint, design schema review.
