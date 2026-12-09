@@ -1,147 +1,86 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import api_client
 
-st.set_page_config(
-    page_title='United States Inclusion Tracker: Community Conditions & Long-Term Health',
-    layout='wide'
-)
+State = 'GA'
+TOP_N = 20
+Source_Labels = {'mastercard': 'Mastercard Inclusive Growth Score', 'cdc_places': 'CDC PLACES' }
 
-st.title("United States Inclusion Tracker: Community Conditions & Long-Term Health")
-st.markdown(
-    "The visualization of the United States Volunteer Inclusion Tracker."
-    "Health outcomes across Georgia census tracts."
-)
+st.cache_data(ttl=300, show_spinner=False)
+def load_measures():
+    return api_client.get_measures()
 
-st.info("The display of API Data.")
+st.cache_data(ttl=300, show_spinner=False)
+def load_tracts(measure):
+    return api_client.get_tracts(measure, state=State)
 
-# Grabbing available measures
-st.cache_data
-def fetch_measures():
-    data = [
-        {
-            'code': 'insurance',
-            'name': 'Health Insurance Coverage',
-            'source': 'mastercard',
-            'category': 'condition',
-            'unit': 'percent'
+def pick_tracts(df, which, n=TOP_N):
+    #Purpose is to return the highest N or lowest tracts, ordered for a horizontal bar chart.
+    if which == 'Highest':
+        return df.nlargest(n, 'value').sort_values('value')
+    return df.nsmallest(n, 'value').sort_values('value', ascending=False)
 
-        },
-        {
-            'code': 'Depression',
-            'name': 'Depression among adults',
-            'source':'cdc_places',
-            'category': 'outcome',
-            'unit':'percent'
+st.set_page_config(page_title='Community Conditions & Long-Term Health', layout='wide')
+st.title('Community Conditions & Long-Term Health')
+st.caption("Georgia's census tracts · Mastercard Inclusive Growth Score ad CDC Places")
 
-        }
-    ]
-
-    return data
-
-# Fetch census tract data
-@st.cache_data
-def fetch_tract_data(measure):
-    if measure == 'depression':
-        data = {
-            "measure": "depression",
-            "count": 2,
-            "results": [
-                {
-                    "geoid": "13121001234",
-                    "county_fips": "13121",
-                    "value": 21.4,
-                    "year": 2023
-                },
-                {
-                    "geoid": "13121001234",
-                    "county_fips": "13121",
-                    "value": 21.4,
-                    "year": 2023
-                }
-            ]
-        }
-    elif measure == 'insurance':
-        data = {
-            "measure": "insurance",
-            "count": 2,
-            "results": [
-                {
-                    "geoid": "13121001234",
-                    "county_fips": "13121",
-                    "value": 88.1,
-                    "year": 2024
-                },
-                {
-                    "geoid": "13121001234",
-                    "county_fips": "13121",
-                    "value": 91.2,
-                    "year": 2024
-                }
-            ]
-        }
-    else:
-        return pd.DataFrame()
-    return pd.DataFrame(data["results"])
-
-# Data structure: Available health and community measures
-measures = fetch_measures()
-measure_list = [item['name'] for item in measures]
-
-measure_code = {
-    item["name"]: item["code"] for item in measures
-}
-
-#filters
-st.sidebar.header('Filters')
-st.sidebar.write("State: Georgia")
-
-selected_measure = st.sidebar.selectbox(
-    "Select Measure",
-    measure_list
-)
-
-measure_code = measure_code[selected_measure]
-
-#Fetch Data
-df = fetch_tract_data(measure_code)
-
-if df.empty:
-    st.warning("No data available for this measure.")
+try:
+    measures = load_measures()
+except api_client.ApiError as e:
+    st.error(str(e))
     st.stop()
 
+if not measures:
+    st.warning('The API has returned no data. Has the database been loaded?')
+    st.stop()
 
-#layout
+by_code = {m['code']: m for m in measures}
+code = st.selectbox(
+    'Measure',
+    options=list(by_code), format_func=lambda c: f'{by_code[c]["name"]} ({by_code[c]["category"]})',
 
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("Census Tract Data")
-    st.dataframe(df, hide_index=True)
-
-with col2:
-    st.subheader(selected_measure)
-    fig = px.bar(
-        x='geoid',
-        y='value',
-        hover_name='geoid',
-        hover_data= ['county_fips', 'year'],
-        labels={
-            'geoid':'Census Tract',
-            'value':'Percentage %'
-        },
-        title = f'{selected_measure} by Census Tract'
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-#Data Source
-selected_source = next(
-    item["source"] for item in measures
-    if item["code"] == measure_code
 )
 
-st.caption(f'Source: {selected_source} | Mock data')
+measure = by_code[code]
 
-st.caption(
-    'Community-level associations do not establish causation.'
+try:
+    data = load_tracts(code)
+except api_client.ApiError as e:
+    st.error(str(e))
+    st.stop()
+
+df = pd.DataFrame(data.get('results', []))
+if df.empty:
+    st.info(f'No Georgia tract values for {measure["name"]}.')
+    st.stop()
+
+df['value'] = pd.to_numeric(df['value'], errors='coerce')
+df = df.dropna(subset=['value'])
+unit = measure.get('unit', '')
+year = df['year'].iloc[0] if 'year' in df else ''
+source = Source_Labels.get(measure.get('source'), measure.get('source', ''))
+
+which = st.radio('Show', ['Highest', 'Lowest'], horizontal=True)
+chart_df = pick_tracts(df, which)
+
+fig = px.bar(
+    chart_df,
+    x='value',
+    y='geoid',
+    orientation='h',
+    hover_data=['county_fips', 'year'],
+    labels={'value': f'{measure['name']} ({unit})', 'geoid': 'Tract'},
+    title=f'{which} {len(chart_df)} Georgia tracts: {measure['name']}',
+)
+fig.update_layout(height=600, yaxis={'type': 'cateogory'})
+st.plotly_chart(fig, use_container_width=True)
+st.caption(f'Source: {source}, {year}. {len(df):,} tracts with data.')
+
+st.subheader('All tracts')
+st.dataframe(
+    df.sort_values('value', ascending=False)[['geoid', 'county_fips', 'value', 'year']],
+    hide_index=True,
+    use_container_width=True,
+
 )

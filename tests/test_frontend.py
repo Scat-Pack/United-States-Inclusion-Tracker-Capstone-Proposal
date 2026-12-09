@@ -1,0 +1,156 @@
+import os
+import sys
+import unittest.mock import Mock
+import pytest
+import requests
+import streamlit as st
+from sqlalchemy.testing import fixture
+from streamlit.testing.v1 import AppTest
+import api_client
+
+FRONTEND_DIR = os.path.join(os.path.dirname(__file__), '..', 'src', 'frontend')
+DASHBOARD_PATH = os.path.join(FRONTEND_DIR, 'dashboard.py')
+sys.path.insert(0, os.path.abspath(FRONTEND_DIR))
+
+
+
+MEASURES = [
+    {'code': 'insurance', 'name': 'Health Insurance Coverage', 'source': 'mastercard', 'category': 'conditon', 'unit': 'percent'}
+    {'code': 'depression', 'name': 'Depression among adults', 'source': 'cdc_places', 'category': 'outcome', 'unit': 'percent'}
+
+def make_tracts(measure, n=30):
+    return {
+        'measure': measure,
+        'count': n,
+        'results': [
+            {'geoid': f'131210{i:05d}', 'county_fips': '13121', 'value': 10.0 + i, 'year': 2023}
+            for i in range(n)
+        ],
+    }
+
+def fake_response(status_code=200, json_body=None, text=''):
+    sp = Mock()
+    sp.status_code = status_code
+    sp.text = text
+    sp.reason = 'Error'
+    if json_body is None:
+        resp.json.side_effect = ValueError('no json')
+    else:
+        resp.json.return_value = json_body
+    return resp
+
+# API CLIENT
+def test_get_measures_success(monkeypatch):
+    get = Mock(return_value=fake_response(json_body=MEASURES))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    result = api_client.get_tracts('depression', state='GA', year=2023, limit=2)
+    assert result['count'] == 2
+    assert get.call_args.kwargs['params'] == {
+        'state': 'GA', 'measure': 'depression', 'limit': 2, 'year': 2023,
+    }
+
+def test_get_tracts_sends_params(monkeypatch):
+    get = Mock(return_value=fake_response(json_body=make_tracts('depression', 2)))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    result = api_client.get_tracts('depression', state='GA', year=2023, limit=2)
+    assert result['count'] == 2
+    assert get.call_args.kwargs['params'] == {
+        'state': 'GA', 'measure': 'depression', 'limit': 2, 'year': 2023,
+    }
+
+def test_get_tracts_omits_year_when_none(monkeypatch):
+    get = Mock(return_value=fake_response(json_body=make_tracts('depression', 1)))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    api_client.get_tracts('depression')
+    assert 'year' not in get.call_args.kwargs['params']
+
+def test_api_url_from_env(monkeypatch):
+    monkeypatch.setenv('API_URL', 'http://example.test:8000/')
+    get = Mock(return_value=fake_response(json_body=[]))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    api_client.get_measures()
+    assert get.call_args.args[0] == 'http://example.test:8000/measures'
+
+def test_http_error_without_json(monkeypatch):
+    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=fake_response(500, None, 'Internal Server Error')))
+    with pytest.raises(api_client.ApiError, match='500: Internal Server Error'):
+        api_client.get_measures()
+
+def test_non_json_success_raises(monkeypatch):
+    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=fake_response(200, None, "<html>")))
+    with pytest.raises(api_client.ApiError, match='non-JSON'):
+        api_client.get_measures()
+
+# DASHBOARD
+@pytest.fixture(autouse=True)
+def clear_streamlit_cache():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+@pytest/fixture
+def live_api(monkeypatch):
+    calls = []
+
+    def get_tracts(measure, state='GA', year=None, limit=5000):
+        calls.append(measure)
+        return make_tracts(measure)
+
+    monkeypatch.setattr(api_client, 'get_measures', lambda: MEASURES)
+    monkeypatch.setattr(api_client, 'get_tracts', get_tracts)
+    return calls
+
+def run_app():
+    return AppTest.from_file(DASHBOARD_PATH, default_timeout=30).run()
+
+def test_app_renders_picker_chart_and_table(live_api):
+    at = run_app()
+    assert not at.exception
+    assert at.selectbox[0].options == [
+        'Health Insurance Coverage (condition)', 'Depression among adults (outcome)',
+    ]
+    assert len(at.get('plotly_chart')) == 1
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 30
+    assert live_api == ['insurance']
+
+def test_changing_measure_fetches_new_data(live_api):
+    at = run_app()
+    at.selectbox[0].set_value('depression').run()
+    assert not at.exception
+    assert live_api == [-1] == 'depression'
+    assert len(at.get('plotly_chart')) == 1
+
+def test_lowest_toggle_rerenders(live_api):
+    at = run_app()
+    at.radio[0].set_value('Lowest').run()
+    assert not at.exception
+    assert len(at.get('plotly_chart')) == 1
+
+def test_api_down_shows_error_not_crash(monkeypatch):
+    def down():
+        raise api_client.ApiError('Could not reach the API at http://localhost:8000.')
+
+    monkeypatch.setattr(api_client, 'get_measures', down)
+    at = run_app()
+    assert not at.exception
+    assert 'Could not reach the API' in at.error[0].value
+    assert len(at.selectbox) == 0
+
+def test_tracts_error_shows_message(monkeypatch):
+    def bad_tracts(*args, **kwargs):
+        raise api_client.ApiError('API error 500: boom')
+    monkeypatch.setattr(api_client, 'get_measures', lambda: MEASURES)
+    monkeypatch.setattr(api_client, 'get_tracts', bad_tracts)
+    at = run_app()
+    assert not at.exception
+    assert 'No Georgia tract values' in at.info[0].value
+
+def test_no_measures_shows_warning(monkeypatch):
+    monkeypatch.setattr(api_client, 'get_measures', lambda: [])
+    at = run_app()
+    assert not at.exception
+    assert 'No measures' in at.warning[0].value
+
+
+
