@@ -14,3 +14,5 @@ pytest
 httpx
 pwdlib[argon2]
 python-dotenv
+flake8
+pytest-cov
