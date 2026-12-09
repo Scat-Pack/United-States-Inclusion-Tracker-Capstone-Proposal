@@ -1,6 +1,34 @@
+# IDE / environments
 .idea/
+.vscode/
 .venv/
 venv/
-pycache/
+
+# Python
+__pycache__/
 *.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets: never commit
 .env
+*.pem
+*-key.json
+service-account*.json
+gcp-key*.json
+
+# Data and databases: local only
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.xlsx
+*.csv
+
+# OS
+.DS_Store
+
+docs/design.pdf
+docs/phase2_outline.md
+docs/phase3_outline.md
