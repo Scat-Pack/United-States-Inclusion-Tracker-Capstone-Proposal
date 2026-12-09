@@ -127,3 +127,97 @@ def test_mastercard_missing_column_stops(tmp_path):
     bad.to_excel(path, sheet_name=load_data.MASTERCARD_SHEET, index=False, header=False)
     with pytest.raises(SystemExit):
         load_data.read_mastercard(path)
+
+
+# --- read endpoints ---
+
+def test_health(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_measures(client):
+    response = client.get("/measures")
+    assert response.status_code == 200
+    codes = {m["code"] for m in response.json()}
+    assert codes == {"insurance", "depression"}
+    assert set(response.json()[0]) == {"code", "name", "source", "category", "unit"}
+
+
+def test_tracts_for_measure(client):
+    response = client.get("/tracts", params={"state": "GA", "measure": "depression"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["measure"] == "depression"
+    assert body["count"] == 3
+    assert body["results"][0] == {
+        "geoid": "13089020100", "county_fips": "13089", "value": 24.0, "year": 2023,
+    }
+
+
+def test_tracts_limit_and_year(client):
+    response = client.get("/tracts", params={"measure": "depression", "limit": 1})
+    assert response.json()["count"] == 1
+    response = client.get("/tracts", params={"measure": "depression", "year": 2024})
+    assert response.json()["count"] == 0
+
+
+def test_tracts_state_is_case_insensitive(client):
+    response = client.get("/tracts", params={"state": "ga", "measure": "insurance"})
+    assert response.json()["count"] == 2
+
+
+def test_tracts_other_state_is_empty(client):
+    response = client.get("/tracts", params={"state": "AL", "measure": "insurance"})
+    assert response.status_code == 200
+    assert response.json() == {"measure": "insurance", "count": 0, "results": []}
+
+
+def test_tracts_unknown_measure(client):
+    response = client.get("/tracts", params={"measure": "nope"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Measure nope not found"}
+
+
+@pytest.mark.parametrize("params", [
+    {},
+    {"measure": "depression", "limit": 0},
+    {"measure": "depression", "limit": 5001},
+    {"measure": "depression", "state": "Georgia"},
+    {"measure": "depression", "year": "abc"},
+])
+def test_tracts_bad_input(client, params):
+    assert client.get("/tracts", params=params).status_code == 422
+
+
+def test_tract_profile(client):
+    response = client.get("/tracts/13121001100")
+    assert response.status_code == 200
+    assert response.json() == {
+        "geoid": "13121001100",
+        "state": "GA",
+        "values": {"insurance": 88.1, "depression": 21.4},
+    }
+
+
+def test_tract_profile_not_found(client):
+    response = client.get("/tracts/13121999999")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Tract 13121999999 not found"}
+
+
+@pytest.mark.parametrize("geoid", ["1312100110", "1312100110A", "131210011000"])
+def test_tract_profile_bad_geoid(client, geoid):
+    assert client.get(f"/tracts/{geoid}").status_code == 422
+
+
+def test_get_conn_opens_and_closes(tmp_path, monkeypatch):
+    from src.backend import main
+
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "x.db"))
+    gen = main.get_conn()
+    conn = next(gen)
+    assert conn.execute("SELECT 1").fetchone()[0] == 1
+    with pytest.raises(StopIteration):
+        next(gen)

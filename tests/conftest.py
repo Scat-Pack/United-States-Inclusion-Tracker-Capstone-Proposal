@@ -1,6 +1,8 @@
 import pytest
+from fastapi.testclient import TestClient
 
 from src.backend import db
+from src.backend.main import app, get_conn
 
 
 @pytest.fixture
@@ -36,3 +38,11 @@ def db_conn(tmp_path):
     conn.commit()
     yield conn
     conn.close()
+
+
+@pytest.fixture
+def client(db_conn):
+    """API test client that uses the temporary database."""
+    app.dependency_overrides[get_conn] = lambda: db_conn
+    yield TestClient(app)
+    app.dependency_overrides.clear()

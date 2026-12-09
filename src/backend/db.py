@@ -51,7 +51,8 @@ def get_db_path():
 
 
 def connect(path=None):
-    conn = sqlite3.connect(path or get_db_path())
+    # FastAPI may use the connection from a worker thread
+    conn = sqlite3.connect(path or get_db_path(), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -61,3 +62,49 @@ def create_schema(conn):
     conn.executescript(SCHEMA)
     conn.executescript(INDEXES)
     conn.commit()
+
+
+def list_measures(conn):
+    rows = conn.execute(
+        "SELECT code, name, source, category, unit FROM measures ORDER BY category, code"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def measure_exists(conn, code):
+    row = conn.execute("SELECT 1 FROM measures WHERE code = ?", (code,)).fetchone()
+    return row is not None
+
+
+def tract_values_for_measure(conn, measure, state=None, year=None, limit=100):
+    sql = (
+        "SELECT v.geoid, t.county_fips, v.value, v.year "
+        "FROM tract_values v JOIN tracts t ON t.geoid = v.geoid "
+        "WHERE v.measure_code = ?"
+    )
+    params = [measure]
+    if state is not None:
+        sql += " AND t.state = ?"
+        params.append(state)
+    if year is not None:
+        sql += " AND v.year = ?"
+        params.append(year)
+    sql += " ORDER BY v.geoid LIMIT ?"
+    params.append(limit)
+    return [dict(row) for row in conn.execute(sql, params).fetchall()]
+
+
+def get_tract(conn, geoid):
+    row = conn.execute("SELECT geoid, state FROM tracts WHERE geoid = ?", (geoid,)).fetchone()
+    if row is None:
+        return None
+    values = conn.execute(
+        "SELECT measure_code, value FROM tract_values WHERE geoid = ? ORDER BY year",
+        (geoid,),
+    ).fetchall()
+    # ordered by year, so a later year overwrites an earlier one
+    return {
+        "geoid": row["geoid"],
+        "state": row["state"],
+        "values": {v["measure_code"]: v["value"] for v in values},
+    }
