@@ -17,30 +17,22 @@ GET /indicators - available indicators and their descriptions
 etc.
 
 
-Directory Instructions:
-
-src/task_manager/(three different folders under task_manager)
-src/task_manager/data
-src/task_manager/frontend
-src/task_manager/backend
-src/docs
-src/diagrams
-
-
-
 ## Project Structure
 
+Follows the project design doc. `src/task_manager/frontend/` moves to
+`src/frontend/` in Jeremiah's M0 commit.
+
 ```
-Final Project/
-├── docs/
+├── docs/                  # API docs and reports
+├── scripts/               # load_data.py, measure_perf.py (backend)
 ├── src/
-│   └── task_manager/
-│       ├── backend/
-│       └── frontend/
-│           ├── __init__.py
-│           └── dashboard.py
+│   ├── backend/           # FastAPI, SQLite, Cloud Storage (Jacob)
+│   └── frontend/          # Streamlit dashboard (Jeremiah)
 ├── tests/
+├── .env.example           # variable names only
 ├── .gitignore
 ├── README.md
 └── requirements.txt
 ```
+
+`data/`, `.env`, `*.db` and Google Cloud keys are never committed.
