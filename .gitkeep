@@ -1,0 +1,13 @@
+Final Project/
+├── .venv/
+├── docs/
+├── src/
+│   └── task_manager/
+│       ├── backend/
+│       └── frontend/
+│           ├── __init__.py
+│           └── dashboard.py
+├── tests/
+├── .gitignore
+├── .gitkeep
+└── requirements.txt
