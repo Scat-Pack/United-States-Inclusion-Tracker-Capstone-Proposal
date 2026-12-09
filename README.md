@@ -10,12 +10,87 @@ We aim to create a successful application that fulfills our research. Once we fi
 
 Our first milestone is to collect all data we need in order to start the development of the web application. Once the data is gathered and finalized, we aim to start the frontend and backend development of the code, using SQLite and FastAPI endpoints, along with creating a web server with Streamlit and implementing filters, CSV exports, and charts that help contribute to the designing/visualization of our project.
 
-CRUD Endpoints:
-GET /states - list countries with region and income group.
-GET /states/{code} - One state's indicators across years.
-GET /indicators - available indicators and their descriptions
-etc.
+## Setup
 
+Requires Python 3.11 or 3.12 (some pinned packages don't install on newer versions yet).
+
+```bash
+python3 -m venv .venv        # python3 must be 3.11 or 3.12
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # then fill in the values
+```
+
+`.env` settings:
+
+| Variable | Purpose |
+|---|---|
+| `GOOGLE_APPLICATION_CREDENTIALS` | Full path to the service-account JSON key, kept outside the repo |
+| `GCS_BUCKET` | Name of the private Cloud Storage bucket |
+| `DB_PATH` | SQLite file, default `data/health.db` |
+| `API_URL` | Where the dashboard finds the API, default `http://localhost:8000` |
+| `MAX_UPLOAD_MB` | Optional upload limit for `POST /datasets`, default 25 |
+
+### Google Cloud Storage
+
+1. Create a project, then a bucket in a single region (e.g. us-east1) with
+   uniform access and public access prevention on.
+2. Create a service account and give it **Storage Object Admin** on the bucket.
+3. Download a JSON key for it, store it outside the repo (e.g. `~/.gcp/`) and
+   put its path in `GOOGLE_APPLICATION_CREDENTIALS`.
+
+Tests never call Google Cloud, so they run without any of this.
+
+### Data
+
+Raw files go in `data/raw/` (never committed):
+
+| File | Where it comes from |
+|---|---|
+| `places_tract_2025_ga.csv` | https://data.cdc.gov/resource/yjkw-uj5s.csv?stateabbr=GA&$limit=5000 |
+| `igs_ga_2024.xlsx` | Mastercard Inclusive Growth Score app → Export Data: a Georgia tract with surroundings "Georgia", year 2024, the 8 metrics in `docs/api.md`, benchmark USA |
+
+Build the database:
+
+```bash
+python scripts/load_data.py --state GA
+```
+
+It prints a match report: the share of CDC tracts that have all 5 Mastercard
+conditions (target 95%).
+
+## Running
+
+```bash
+uvicorn src.backend.main:app --reload      # API at http://localhost:8000 (docs at /docs)
+```
+
+## Tests and code quality
+
+```bash
+pytest --cov=src/backend --cov-report=term-missing
+flake8 src tests --max-line-length 100
+```
+
+## API
+
+Full documentation with request and response examples: [`docs/api.md`](docs/api.md).
+
+| Method + path | Purpose |
+|---|---|
+| `GET /health` | Liveness check |
+| `GET /measures` | All measures with category and unit |
+| `GET /tracts?state=&measure=&year=&limit=` | Tract values for one measure |
+| `GET /tracts/{geoid}` | Every measure for one tract |
+| `POST /datasets` | Upload a CSV/XLSX to Cloud Storage |
+| `GET /datasets` | List uploaded datasets |
+| `GET /datasets/{id}` | One dataset + 15-minute signed download URL |
+| `PUT /datasets/{id}` | Edit source/description |
+| `DELETE /datasets/{id}` | Remove file and record |
+
+## Performance
+
+See [`docs/performance_report.md`](docs/performance_report.md).
 
 ## Project Structure
 
@@ -23,7 +98,7 @@ Follows the project design doc. `src/task_manager/frontend/` moves to
 `src/frontend/` in Jeremiah's M0 commit.
 
 ```
-├── docs/                  # API docs and reports
+├── docs/                  # api.md, performance_report.md
 ├── scripts/               # load_data.py, measure_perf.py (backend)
 ├── src/
 │   ├── backend/           # FastAPI, SQLite, Cloud Storage (Jacob)
