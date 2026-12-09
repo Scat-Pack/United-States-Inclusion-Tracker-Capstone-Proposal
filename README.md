@@ -28,3 +28,19 @@ src/diagrams
 
 
 
+## Project Structure
+
+```
+Final Project/
+├── docs/
+├── src/
+│   └── task_manager/
+│       ├── backend/
+│       └── frontend/
+│           ├── __init__.py
+│           └── dashboard.py
+├── tests/
+├── .gitignore
+├── README.md
+└── requirements.txt
+```
