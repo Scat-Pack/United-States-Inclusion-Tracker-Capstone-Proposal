@@ -1,4 +1,6 @@
 # United-States-Inclusion-Tracker-Capstone-Proposal
+
+[![CI](https://github.com/Scat-Pack/United-States-Inclusion-Tracker-Capstone-Proposal/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Scat-Pack/United-States-Inclusion-Tracker-Capstone-Proposal/actions/workflows/ci.yml)
 The United States Inclusion Tracker is a full-stack web application that is aimed at identifying factors from our datasets of people within the United States. These key factors point out people that may be considered underserved compared to others who're well off based off environmental factors. This is our Final Project, developed by Jacob Benoit and Jeremiah Jude. 
 
 Jacob Benoit will handle the backend side of this application. In charge of the Ingestion script, Cloud Storage, Cleaning pipeline, SQLite schema, FastAPI endpoints, API tests (Pytest), etc. Architecture, API endpoint, design schema review.
@@ -63,7 +65,13 @@ conditions (target 95%).
 
 ```bash
 uvicorn src.backend.main:app --reload      # API at http://localhost:8000 (docs at /docs)
+streamlit run src/frontend/app.py          # dashboard at http://localhost:8501 (second terminal)
 ```
+
+The dashboard reads the API address from `API_URL`. Pick a measure, then choose
+**Highest** or **Lowest** to chart the 20 Georgia tracts at either end; the table
+below lists every tract and can be sorted by clicking a column header.
+Screenshots are in `docs/screenshots/`.
 
 ## Tests and code quality
 
@@ -94,8 +102,7 @@ See [`docs/performance_report.md`](docs/performance_report.md).
 
 ## Project Structure
 
-Follows the project design doc. `src/task_manager/frontend/` moves to
-`src/frontend/` in Jeremiah's M0 commit.
+Follows the project design doc.
 
 ```
 ├── docs/                  # api.md, performance_report.md
@@ -111,3 +118,11 @@ Follows the project design doc. `src/task_manager/frontend/` moves to
 ```
 
 `data/`, `.env`, `*.db` and Google Cloud keys are never committed.
+
+## Continuous integration (CI)
+
+GitHub Actions runs `.github/workflows/ci.yml` on pushes to `main` and pull requests.
+It installs dependencies using Python 3.11, checks `src` and `tests` with flake8
+(maximum line length 100), and runs pytest with at least 80% backend coverage.
+Tests use mocked HTTP responses, a temporary database and fake cloud storage;
+no cloud credentials or raw datasets are required. Phase 2 does not deploy the app.

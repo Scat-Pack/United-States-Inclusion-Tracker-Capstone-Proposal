@@ -1,22 +1,23 @@
-import os
-import sys
-import unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock
+
 import pytest
 import requests
 import streamlit as st
-from sqlalchemy.testing import fixture
 from streamlit.testing.v1 import AppTest
-import api_client
 
-FRONTEND_DIR = os.path.join(os.path.dirname(__file__), '..', 'src', 'frontend')
-DASHBOARD_PATH = os.path.join(FRONTEND_DIR, 'dashboard.py')
-sys.path.insert(0, os.path.abspath(FRONTEND_DIR))
+from src.frontend import api_client
 
-
+DASHBOARD_PATH = str(Path(__file__).resolve().parents[1] / 'src/frontend/app.py')
 
 MEASURES = [
-    {'code': 'insurance', 'name': 'Health Insurance Coverage', 'source': 'mastercard', 'category': 'conditon', 'unit': 'percent'}
-    {'code': 'depression', 'name': 'Depression among adults', 'source': 'cdc_places', 'category': 'outcome', 'unit': 'percent'}
+    {'code': 'insurance', 'name': 'Health Insurance Coverage', 'source': 'mastercard',
+     'category': 'condition', 'unit': 'percent'},
+    {'code': 'depression', 'name': 'Depression among adults', 'source': 'cdc_places',
+     'category': 'outcome', 'unit': 'percent'},
+
+]
+
 
 def make_tracts(measure, n=30):
     return {
@@ -28,26 +29,28 @@ def make_tracts(measure, n=30):
         ],
     }
 
+
 def fake_response(status_code=200, json_body=None, text=''):
-    sp = Mock()
-    sp.status_code = status_code
-    sp.text = text
-    sp.reason = 'Error'
+    resp = Mock()
+    resp.status_code = status_code
+    resp.text = text
+    resp.reason = 'Error'
     if json_body is None:
         resp.json.side_effect = ValueError('no json')
     else:
         resp.json.return_value = json_body
     return resp
 
+
 # API CLIENT
+
+
 def test_get_measures_success(monkeypatch):
     get = Mock(return_value=fake_response(json_body=MEASURES))
     monkeypatch.setattr(api_client.requests, 'get', get)
-    result = api_client.get_tracts('depression', state='GA', year=2023, limit=2)
-    assert result['count'] == 2
-    assert get.call_args.kwargs['params'] == {
-        'state': 'GA', 'measure': 'depression', 'limit': 2, 'year': 2023,
-    }
+    assert api_client.get_measures() == MEASURES
+    assert get.call_args.args[0].endswith('/measures')
+
 
 def test_get_tracts_sends_params(monkeypatch):
     get = Mock(return_value=fake_response(json_body=make_tracts('depression', 2)))
@@ -58,11 +61,13 @@ def test_get_tracts_sends_params(monkeypatch):
         'state': 'GA', 'measure': 'depression', 'limit': 2, 'year': 2023,
     }
 
+
 def test_get_tracts_omits_year_when_none(monkeypatch):
     get = Mock(return_value=fake_response(json_body=make_tracts('depression', 1)))
     monkeypatch.setattr(api_client.requests, 'get', get)
     api_client.get_tracts('depression')
     assert 'year' not in get.call_args.kwargs['params']
+
 
 def test_api_url_from_env(monkeypatch):
     monkeypatch.setenv('API_URL', 'http://example.test:8000/')
@@ -71,24 +76,32 @@ def test_api_url_from_env(monkeypatch):
     api_client.get_measures()
     assert get.call_args.args[0] == 'http://example.test:8000/measures'
 
+
 def test_http_error_without_json(monkeypatch):
-    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=fake_response(500, None, 'Internal Server Error')))
+    response = fake_response(500, None, 'Internal Server Error')
+    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=response))
     with pytest.raises(api_client.ApiError, match='500: Internal Server Error'):
         api_client.get_measures()
 
+
 def test_non_json_success_raises(monkeypatch):
-    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=fake_response(200, None, "<html>")))
+    response = fake_response(200, None, "<html>")
+    monkeypatch.setattr(api_client.requests, 'get', Mock(return_value=response))
     with pytest.raises(api_client.ApiError, match='non-JSON'):
         api_client.get_measures()
 
+
 # DASHBOARD
+
+
 @pytest.fixture(autouse=True)
 def clear_streamlit_cache():
     st.cache_data.clear()
     yield
     st.cache_data.clear()
 
-@pytest/fixture
+
+@pytest.fixture
 def live_api(monkeypatch):
     calls = []
 
@@ -100,8 +113,10 @@ def live_api(monkeypatch):
     monkeypatch.setattr(api_client, 'get_tracts', get_tracts)
     return calls
 
+
 def run_app():
     return AppTest.from_file(DASHBOARD_PATH, default_timeout=30).run()
+
 
 def test_app_renders_picker_chart_and_table(live_api):
     at = run_app()
@@ -114,18 +129,21 @@ def test_app_renders_picker_chart_and_table(live_api):
     assert len(at.dataframe[0].value) == 30
     assert live_api == ['insurance']
 
+
 def test_changing_measure_fetches_new_data(live_api):
     at = run_app()
     at.selectbox[0].set_value('depression').run()
     assert not at.exception
-    assert live_api == [-1] == 'depression'
+    assert live_api[-1] == 'depression'
     assert len(at.get('plotly_chart')) == 1
+
 
 def test_lowest_toggle_rerenders(live_api):
     at = run_app()
     at.radio[0].set_value('Lowest').run()
     assert not at.exception
     assert len(at.get('plotly_chart')) == 1
+
 
 def test_api_down_shows_error_not_crash(monkeypatch):
     def down():
@@ -137,14 +155,17 @@ def test_api_down_shows_error_not_crash(monkeypatch):
     assert 'Could not reach the API' in at.error[0].value
     assert len(at.selectbox) == 0
 
+
 def test_tracts_error_shows_message(monkeypatch):
     def bad_tracts(*args, **kwargs):
         raise api_client.ApiError('API error 500: boom')
+
     monkeypatch.setattr(api_client, 'get_measures', lambda: MEASURES)
     monkeypatch.setattr(api_client, 'get_tracts', bad_tracts)
     at = run_app()
     assert not at.exception
-    assert 'No Georgia tract values' in at.info[0].value
+    assert 'API error 500: boom' in at.error[0].value
+
 
 def test_no_measures_shows_warning(monkeypatch):
     monkeypatch.setattr(api_client, 'get_measures', lambda: [])
@@ -153,4 +174,15 @@ def test_no_measures_shows_warning(monkeypatch):
     assert 'No measures' in at.warning[0].value
 
 
+def test_connection_error(monkeypatch):
+    get = Mock(side_effect=requests.exceptions.ConnectionError("offline"))
+    monkeypatch.setattr(api_client.requests, "get", get)
+    with pytest.raises(api_client.ApiError, match="Could not reach the API"):
+        api_client.get_measures()
 
+
+def test_http_error_detail(monkeypatch):
+    response = fake_response(404, {"detail": "Unknown measure"})
+    monkeypatch.setattr(api_client.requests, "get", Mock(return_value=response))
+    with pytest.raises(api_client.ApiError, match="404: Unknown measure"):
+        api_client.get_tracts("unknown")
