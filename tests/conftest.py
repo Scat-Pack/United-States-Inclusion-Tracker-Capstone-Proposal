@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.backend import db
-from src.backend.main import app, get_conn
+from src.backend.main import app, get_conn, get_storage
 
 
 @pytest.fixture
@@ -40,9 +40,31 @@ def db_conn(tmp_path):
     conn.close()
 
 
+class FakeStorage:
+    """Stands in for storage.GCSStorage so tests never call Google Cloud."""
+
+    def __init__(self):
+        self.files = {}
+
+    def upload(self, path, data, content_type):
+        self.files[path] = (data, content_type)
+
+    def delete(self, path):
+        self.files.pop(path, None)
+
+    def signed_url(self, path, minutes=15):
+        return f"https://storage.googleapis.com/fake-bucket/{path}?X-Goog-Expires={minutes * 60}"
+
+
 @pytest.fixture
-def client(db_conn):
-    """API test client that uses the temporary database."""
+def fake_storage():
+    return FakeStorage()
+
+
+@pytest.fixture
+def client(db_conn, fake_storage):
+    """API test client that uses the temporary database and fake storage."""
     app.dependency_overrides[get_conn] = lambda: db_conn
+    app.dependency_overrides[get_storage] = lambda: fake_storage
     yield TestClient(app)
     app.dependency_overrides.clear()

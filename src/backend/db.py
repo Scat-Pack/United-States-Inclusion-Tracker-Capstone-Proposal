@@ -108,3 +108,43 @@ def get_tract(conn, geoid):
         "state": row["state"],
         "values": {v["measure_code"]: v["value"] for v in values},
     }
+
+
+DATASET_COLUMNS = "id, filename, gcs_path, source, description, row_count, uploaded_at"
+
+
+def insert_dataset(conn, filename, gcs_path, source, description, row_count, uploaded_at):
+    cur = conn.execute(
+        "INSERT INTO datasets (filename, gcs_path, source, description, row_count, uploaded_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (filename, gcs_path, source, description, row_count, uploaded_at),
+    )
+    conn.commit()
+    return get_dataset(conn, cur.lastrowid)
+
+
+def list_datasets(conn):
+    rows = conn.execute(f"SELECT {DATASET_COLUMNS} FROM datasets ORDER BY id").fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_dataset(conn, dataset_id):
+    row = conn.execute(
+        f"SELECT {DATASET_COLUMNS} FROM datasets WHERE id = ?", (dataset_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def update_dataset(conn, dataset_id, changes):
+    """changes: dict with any of 'source', 'description'."""
+    allowed = {k: v for k, v in changes.items() if k in ("source", "description")}
+    if allowed:
+        sets = ", ".join(f"{k} = ?" for k in allowed)
+        conn.execute(f"UPDATE datasets SET {sets} WHERE id = ?", [*allowed.values(), dataset_id])
+        conn.commit()
+    return get_dataset(conn, dataset_id)
+
+
+def delete_dataset(conn, dataset_id):
+    conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+    conn.commit()
