@@ -419,3 +419,163 @@ def test_gcs_storage_builds_real_client(monkeypatch):
 
     monkeypatch.setattr(gcs, "Client", StubClient)
     assert isinstance(GCSStorage("raw").bucket, StubBucket)
+
+
+# --- analysis endpoints: /tract-values, /correlations, /priority ---
+
+@pytest.fixture
+def analysis_client(tmp_path):
+    """12 GA tracts where lower insurance goes with higher depression."""
+    from fastapi.testclient import TestClient
+
+    from src.backend.main import app, get_conn
+
+    conn = db.connect(tmp_path / "analysis.db")
+    db.create_schema(conn)
+    conn.executemany(
+        "INSERT INTO measures (code, name, source, category, unit) VALUES (?, ?, ?, ?, ?)",
+        [
+            ("insurance", "Health Insurance Coverage", "mastercard", "condition", "percent"),
+            ("depression", "Depression among adults", "cdc_places", "outcome", "percent"),
+            ("income_growth", "Personal Income Growth", "mastercard", "control", "percent"),
+            ("gini", "Gini Coefficient", "mastercard", "control", "index"),
+            ("female_above_poverty", "Female Above Poverty", "mastercard", "control",
+             "percent"),
+        ],
+    )
+    tracts, values = [], []
+    for i in range(12):
+        geoid = f"131210{i:05d}"
+        tracts.append((geoid, "13121", "GA", 1000 + 100 * i))
+        values += [
+            (geoid, "insurance", 2024, 70.0 + 2 * i),
+            (geoid, "depression", 2023, 30.0 - i + (i % 3) * 0.5),
+            (geoid, "income_growth", 2024, 10.0 + (i % 4)),
+            (geoid, "gini", 2024, 40.0 + (i % 5)),
+            (geoid, "female_above_poverty", 2024, 80.0 + (i % 2)),
+        ]
+    tracts.append(("01001020100", "01001", "AL", 500))
+    values.append(("01001020100", "insurance", 2024, 90.0))
+    conn.executemany("INSERT INTO tracts (geoid, county_fips, state, population) "
+                     "VALUES (?, ?, ?, ?)", tracts)
+    conn.executemany("INSERT INTO tract_values (geoid, measure_code, year, value) "
+                     "VALUES (?, ?, ?, ?)", values)
+    conn.commit()
+    app.dependency_overrides[get_conn] = lambda: conn
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+    conn.close()
+
+
+def test_tract_values_all_measures(analysis_client):
+    body = analysis_client.get("/tract-values", params={"state": "GA"}).json()
+    assert body["count"] == 12
+    assert body["measures"] == sorted(
+        ["insurance", "depression", "income_growth", "gini", "female_above_poverty"])
+    first = body["results"][0]
+    assert first["geoid"] == "13121000000"
+    assert first["population"] == 1000
+    assert first["values"]["insurance"] == 70.0
+
+
+def test_tract_values_selected_measures(analysis_client):
+    body = analysis_client.get(
+        "/tract-values", params={"measures": "insurance, depression"}).json()
+    assert body["measures"] == ["insurance", "depression"]
+    assert body["count"] == 13  # no state filter: includes the AL tract
+    assert set(body["results"][0]["values"]) <= {"insurance", "depression"}
+
+
+def test_tract_values_unknown_measure(analysis_client):
+    response = analysis_client.get("/tract-values", params={"measures": "insurance,nope"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Measure nope not found"}
+
+
+def test_tract_values_bad_state(analysis_client):
+    assert analysis_client.get("/tract-values", params={"state": "Georgia"}).status_code == 422
+
+
+def test_correlations_matrix(analysis_client):
+    body = analysis_client.get("/correlations", params={"state": "ga"}).json()
+    assert body["state"] == "GA"
+    assert body["controls"] == ["income_growth", "gini", "female_above_poverty"]
+    assert body["count"] == 1
+    result = body["results"][0]
+    assert (result["condition"], result["outcome"], result["n"]) == ("insurance", "depression", 12)
+    assert result["r"] < -0.9
+    assert result["r_controlled"] < -0.9
+    assert result["r_weighted"] < -0.9
+
+
+def test_correlations_filtered(analysis_client):
+    body = analysis_client.get(
+        "/correlations", params={"condition": "insurance", "outcome": "depression"}).json()
+    assert body["count"] == 1
+
+
+@pytest.mark.parametrize("params, status", [
+    ({"condition": "depression"}, 422),
+    ({"outcome": "insurance"}, 422),
+    ({"condition": "nope"}, 404),
+])
+def test_correlations_bad_measure(analysis_client, params, status):
+    assert analysis_client.get("/correlations", params=params).status_code == status
+
+
+def test_correlations_empty_state(analysis_client):
+    body = analysis_client.get("/correlations", params={"state": "TX"}).json()
+    assert body["count"] == 0
+
+
+def test_priority(analysis_client):
+    body = analysis_client.get("/priority", params={
+        "condition": "insurance", "outcome": "depression", "state": "GA", "share": 0.25,
+    }).json()
+    assert body["share"] == 0.25
+    geoids = [r["geoid"] for r in body["results"]]
+    assert geoids == ["13121000000", "13121000001", "13121000002"]  # 3 of 12 = 25%
+    top = body["results"][0]
+    assert top["condition_value"] == 70.0
+    assert top["condition_percentile"] <= 0.25
+    assert top["outcome_percentile"] >= 0.75
+    assert top["need_score"] >= body["results"][1]["need_score"]
+
+
+def test_priority_limit_and_empty(analysis_client):
+    body = analysis_client.get("/priority", params={
+        "condition": "insurance", "outcome": "depression", "share": 0.5, "limit": 1}).json()
+    assert body["count"] == 1
+    body = analysis_client.get("/priority", params={
+        "condition": "insurance", "outcome": "depression", "state": "TX"}).json()
+    assert body["count"] == 0
+
+
+@pytest.mark.parametrize("params", [
+    {"condition": "insurance"},
+    {"condition": "insurance", "outcome": "depression", "share": 0},
+    {"condition": "insurance", "outcome": "depression", "share": 0.9},
+    {"condition": "depression", "outcome": "depression"},
+])
+def test_priority_bad_input(analysis_client, params):
+    assert analysis_client.get("/priority", params=params).status_code == 422
+
+
+def test_pearson_and_correlation_edge_cases():
+    import numpy as np
+
+    from src.backend import analysis
+
+    assert analysis.pearson(np.array([1.0, 1.0, 1.0]), np.array([1.0, 2.0, 3.0])) is None
+    frame = pd.DataFrame({"geoid": ["a", "b"], "population": [1, 1],
+                          "insurance": [1.0, 2.0], "depression": [2.0, 1.0]})
+    result = analysis.correlation(frame, "insurance", "depression")
+    assert result["r"] is None and result["n"] == 2
+    no_pop = pd.DataFrame({
+        "geoid": list("abcdefg"), "population": [None] * 7,
+        "insurance": [1.0, 2, 3, 4, 5, 6, 7], "depression": [7.0, 6, 5, 4, 3, 2, 1.5],
+        "income_growth": [1.0, 3, 2, 5, 4, 6, 1], "gini": [3.0, 1, 2, 2, 5, 1, 4],
+        "female_above_poverty": [2.0, 2, 1, 3, 1, 4, 2],
+    })
+    assert analysis.correlation(no_pop, "insurance", "depression")["r_weighted"] is None
+    assert analysis.priority(frame.iloc[0:0], "insurance", "depression") == []

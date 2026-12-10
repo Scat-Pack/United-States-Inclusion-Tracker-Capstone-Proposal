@@ -13,14 +13,17 @@ import pandas as pd
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Query, Response, UploadFile
 
-from src.backend import db
+from src.backend import analysis, db
 from src.backend.models import (
+    CorrelationList,
     Dataset,
     DatasetDetail,
     DatasetUpdate,
     Health,
     Measure,
+    PriorityList,
     TractList,
+    TractMatrix,
     TractProfile,
 )
 from src.backend.storage import GCSStorage
@@ -96,6 +99,85 @@ def get_tract(
     if tract is None:
         raise HTTPException(status_code=404, detail=f"Tract {geoid} not found")
     return tract
+
+
+StateParam = Query(None, pattern=r"^[A-Za-z]{2}$", description="e.g. GA")
+
+
+def normalize_state(state):
+    return state.upper() if state else None
+
+
+def check_measure(categories, code, category=None):
+    if code not in categories:
+        raise HTTPException(status_code=404, detail=f"Measure {code} not found")
+    if category and categories[code] != category:
+        raise HTTPException(status_code=422, detail=f"{code} is not a {category}")
+
+
+@app.get("/tract-values", response_model=TractMatrix)
+def tract_values(
+    measures: Optional[str] = Query(None, description="Comma-separated codes; default all"),
+    state: Optional[str] = StateParam,
+    conn=Depends(get_conn),
+):
+    categories = db.measures_by_category(conn)
+    if measures:
+        codes = [c.strip() for c in measures.split(",") if c.strip()]
+    else:
+        codes = sorted(categories)
+    for code in codes:
+        check_measure(categories, code)
+    results = db.tract_matrix(conn, codes, normalize_state(state))
+    return {"state": normalize_state(state), "measures": codes, "count": len(results),
+            "results": results}
+
+
+@app.get("/correlations", response_model=CorrelationList)
+def correlations(
+    state: Optional[str] = StateParam,
+    condition: Optional[str] = Query(None),
+    outcome: Optional[str] = Query(None),
+    conn=Depends(get_conn),
+):
+    """Condition-vs-outcome correlations: raw, controlled for the 3 income controls,
+    and population-weighted."""
+    categories = db.measures_by_category(conn)
+    if condition:
+        check_measure(categories, condition, "condition")
+    if outcome:
+        check_measure(categories, outcome, "outcome")
+    conditions = [condition] if condition else sorted(
+        c for c, k in categories.items() if k == "condition")
+    outcomes = [outcome] if outcome else sorted(
+        c for c, k in categories.items() if k == "outcome")
+    controls = [c for c in analysis.CONTROLS if c in categories]
+    frame = analysis.to_frame(
+        db.tract_matrix(conn, conditions + outcomes + controls, normalize_state(state)))
+    results = [analysis.correlation(frame, c, o, controls)
+               for c in conditions for o in outcomes] if not frame.empty else []
+    return {"state": normalize_state(state), "controls": controls, "count": len(results),
+            "results": results}
+
+
+@app.get("/priority", response_model=PriorityList)
+def priority(
+    condition: str = Query(...),
+    outcome: str = Query(...),
+    state: Optional[str] = StateParam,
+    share: float = Query(0.2, gt=0, le=0.5, description="Worst share on each measure"),
+    limit: int = Query(50, ge=1, le=500),
+    conn=Depends(get_conn),
+):
+    """High-need tracts: worst `share` on the condition (low) and on the outcome (high)."""
+    categories = db.measures_by_category(conn)
+    check_measure(categories, condition, "condition")
+    check_measure(categories, outcome, "outcome")
+    frame = analysis.to_frame(
+        db.tract_matrix(conn, [condition, outcome], normalize_state(state)))
+    results = analysis.priority(frame, condition, outcome, share, limit) if not frame.empty else []
+    return {"condition": condition, "outcome": outcome, "state": normalize_state(state),
+            "share": share, "count": len(results), "results": results}
 
 
 def count_rows(data, extension):

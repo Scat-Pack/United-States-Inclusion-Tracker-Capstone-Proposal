@@ -25,6 +25,9 @@ Errors always use FastAPI's shape: `{"detail": "..."}`.
 | `GET /datasets/{id}` | One dataset plus a 15-minute signed download URL |
 | `PUT /datasets/{id}` | Edit a dataset's `source` and/or `description` |
 | `DELETE /datasets/{id}` | Remove the file from the bucket and its record |
+| `GET /tract-values` | Several measures for every tract in one call |
+| `GET /correlations` | Condition-vs-outcome correlations |
+| `GET /priority` | High-need tracts: worst on both a condition and an outcome |
 
 ### GET /health
 
@@ -120,6 +123,93 @@ JSON body with `source`, `description` or both. An empty body → 422.
 ### DELETE /datasets/{id} → 204
 
 Deletes the file from the bucket, then the record.
+
+### GET /tract-values
+
+| Parameter | Required | Notes |
+|---|---|---|
+| `measures` | no | Comma-separated codes, e.g. `internet_access,diabetes`; default all 17. Unknown code → 404 |
+| `state` | no | Two letters, e.g. `GA` |
+
+One row per tract, sorted by `geoid`. A measure a tract has no value for is left out
+of its `values`.
+
+`GET /tract-values?state=GA&measures=internet_access,diabetes`
+
+```json
+{
+  "state": "GA",
+  "measures": ["internet_access", "diabetes"],
+  "count": 2784,
+  "results": [
+    {"geoid": "13001950100", "county_fips": "13001", "population": 3018,
+     "values": {"diabetes": 17.8, "internet_access": 71.8}}
+  ]
+}
+```
+
+(Shortened to one tract.)
+
+### GET /correlations
+
+| Parameter | Required | Notes |
+|---|---|---|
+| `state` | no | Two letters, e.g. `GA` |
+| `condition` | no | One condition code; default all 5. Unknown → 404, not a condition → 422 |
+| `outcome` | no | One outcome code; default all 9. Unknown → 404, not an outcome → 422 |
+
+Pearson correlation across tracts for each condition-outcome pair (45 pairs with no
+filters), computed three ways:
+
+- `r`: raw correlation.
+- `r_controlled`: partial correlation after removing what the three controls
+  (`income_growth`, `gini`, `female_above_poverty`) explain, using a linear fit.
+- `r_weighted`: correlation weighted by tract population.
+
+`n` is the number of tracts with all the needed values. `r` values are `null` when
+there are too few tracts. A negative `r` means tracts with better conditions tend to
+have lower disease rates.
+
+`GET /correlations?state=GA&condition=internet_access&outcome=diabetes`
+
+```json
+{
+  "state": "GA",
+  "controls": ["income_growth", "gini", "female_above_poverty"],
+  "count": 1,
+  "results": [
+    {"condition": "internet_access", "outcome": "diabetes", "n": 2782,
+     "r": -0.615, "r_controlled": -0.475, "r_weighted": -0.609}
+  ]
+}
+```
+
+### GET /priority
+
+| Parameter | Required | Notes |
+|---|---|---|
+| `condition` | yes | A condition code (low values count as worse) |
+| `outcome` | yes | An outcome code (high values count as worse) |
+| `state` | no | Two letters, e.g. `GA` |
+| `share` | no | Worst share on each measure, over 0 and up to 0.5; default 0.2 |
+| `limit` | no | 1–500, default 50 |
+
+Returns tracts in the worst `share` of the state on **both** measures, ranked by
+`need_score` = (1 − condition percentile) + outcome percentile (maximum 2).
+
+`GET /priority?condition=internet_access&outcome=diabetes&state=GA&limit=1`
+
+```json
+{
+  "condition": "internet_access", "outcome": "diabetes", "state": "GA",
+  "share": 0.2, "count": 1,
+  "results": [
+    {"geoid": "13021011500", "county_fips": "13021", "population": 1010,
+     "condition_value": 35.8, "outcome_value": 34.6,
+     "condition_percentile": 0.001, "outcome_percentile": 1.0, "need_score": 1.999}
+  ]
+}
+```
 
 ## Source data: Mastercard export headers
 
