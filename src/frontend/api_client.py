@@ -58,3 +58,20 @@ def get_tracts(measure, state='GA', year=None, limit=5000):
 
 def get_tract_profile(geoid):
     return get(f'/tracts/{geoid}')
+
+
+def get_tract_values(measures=None, state='GA'):
+    params = {'state': state}
+    if measures:
+        params['measures'] = ','.join(measures)
+    return get('/tract-values', params=params)
+
+
+def get_correlations(state='GA'):
+    return get('/correlations', params={'state': state})
+
+
+def get_priority(condition, outcome, state='GA', share=0.2, limit=100):
+    params = {'condition': condition, 'outcome': outcome, 'state': state,
+              'share': share, 'limit': limit}
+    return get('/priority', params=params)

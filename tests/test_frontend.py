@@ -186,3 +186,121 @@ def test_http_error_detail(monkeypatch):
     monkeypatch.setattr(api_client.requests, "get", Mock(return_value=response))
     with pytest.raises(api_client.ApiError, match="404: Unknown measure"):
         api_client.get_tracts("unknown")
+
+
+# INSIGHT PAGES (src/frontend/pages/)
+
+PAGES_DIR = Path(__file__).resolve().parents[1] / 'src/frontend/pages'
+
+ALL_MEASURES = [
+    {'code': code, 'name': name, 'source': source, 'category': category, 'unit': unit}
+    for code, name, source, category, unit in [
+        ('affordable_housing', 'Affordable Housing', 'mastercard', 'condition', 'percent'),
+        ('internet_access', 'Internet Access', 'mastercard', 'condition', 'percent'),
+        ('income_growth', 'Personal Income Growth', 'mastercard', 'control', 'percent'),
+        ('gini', 'Gini Coefficient', 'mastercard', 'control', 'index'),
+        ('female_above_poverty', 'Female Above Poverty', 'mastercard', 'control', 'percent'),
+        ('diabetes', 'Diabetes among adults', 'cdc_places', 'outcome', 'percent'),
+        ('depression', 'Depression among adults', 'cdc_places', 'outcome', 'percent'),
+        ('heart_disease', 'Coronary heart disease among adults', 'cdc_places', 'outcome',
+         'percent'),
+    ]
+]
+
+
+def fake_tract_values(n=40):
+    results = []
+    for i in range(n):
+        county = '13121' if i % 2 else '13089'
+        results.append({'geoid': f'{county}{i:06d}', 'county_fips': county,
+                        'population': 1000 + 10 * i, 'values': {
+                            'affordable_housing': 60 + i % 30, 'internet_access': 70 + i * 0.5,
+                            'income_growth': 10 + i % 7, 'gini': 40 + i % 9,
+                            'female_above_poverty': 80 + i % 5,
+                            'diabetes': 20 - i * 0.2, 'depression': 22 - i * 0.1 + i % 3,
+                            'heart_disease': 8 - i * 0.05}})
+    return {'state': 'GA', 'measures': [m['code'] for m in ALL_MEASURES], 'count': n,
+            'results': results}
+
+
+def fake_correlations():
+    results = []
+    for c in ['affordable_housing', 'internet_access']:
+        for o in ['diabetes', 'depression', 'heart_disease']:
+            r = -0.6 if c == 'internet_access' else 0.05
+            results.append({'condition': c, 'outcome': o, 'n': 40, 'r': r,
+                            'r_controlled': r / 2, 'r_weighted': r})
+    return {'state': 'GA', 'controls': ['income_growth', 'gini', 'female_above_poverty'],
+            'count': len(results), 'results': results}
+
+
+def fake_priority(condition, outcome, state='GA', share=0.2, limit=100):
+    return {'condition': condition, 'outcome': outcome, 'state': state, 'share': share,
+            'count': 2, 'results': [
+                {'geoid': '13121000001', 'county_fips': '13121', 'population': 1010,
+                 'condition_value': 50.0, 'outcome_value': 25.0, 'condition_percentile': 0.05,
+                 'outcome_percentile': 0.97, 'need_score': 1.92},
+                {'geoid': '13089000002', 'county_fips': '13089', 'population': None,
+                 'condition_value': 52.0, 'outcome_value': 24.0, 'condition_percentile': 0.1,
+                 'outcome_percentile': 0.95, 'need_score': 1.85}]}
+
+
+@pytest.fixture
+def insights_api(monkeypatch):
+    monkeypatch.setattr(api_client, 'get_measures', lambda: ALL_MEASURES)
+    monkeypatch.setattr(api_client, 'get_tract_values',
+                        lambda measures=None, state='GA': fake_tract_values())
+    monkeypatch.setattr(api_client, 'get_correlations', lambda state='GA': fake_correlations())
+    monkeypatch.setattr(api_client, 'get_priority', fake_priority)
+
+
+@pytest.mark.parametrize('page', sorted(p.name for p in PAGES_DIR.glob('*.py')))
+def test_insight_page_renders(insights_api, page):
+    at = AppTest.from_file(str(PAGES_DIR / page), default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert not at.error
+
+
+@pytest.mark.parametrize('page', sorted(p.name for p in PAGES_DIR.glob('*.py')))
+def test_insight_page_api_down(monkeypatch, page):
+    def down(*args, **kwargs):
+        raise api_client.ApiError('Could not reach the API at http://localhost:8000.')
+
+    monkeypatch.setattr(api_client, 'get_measures', down)
+    at = AppTest.from_file(str(PAGES_DIR / page), default_timeout=60).run()
+    assert not at.exception
+    assert 'Could not reach the API' in at.error[0].value
+
+
+def test_get_tract_values_params(monkeypatch):
+    get = Mock(return_value=fake_response(json_body=fake_tract_values(1)))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    api_client.get_tract_values(['diabetes', 'gini'])
+    assert get.call_args.args[0].endswith('/tract-values')
+    assert get.call_args.kwargs['params'] == {'state': 'GA', 'measures': 'diabetes,gini'}
+    api_client.get_tract_values()
+    assert 'measures' not in get.call_args.kwargs['params']
+
+
+def test_get_correlations_and_priority(monkeypatch):
+    get = Mock(return_value=fake_response(json_body={'results': []}))
+    monkeypatch.setattr(api_client.requests, 'get', get)
+    api_client.get_correlations()
+    assert get.call_args.args[0].endswith('/correlations')
+    api_client.get_priority('internet_access', 'diabetes', share=0.1, limit=5)
+    assert get.call_args.kwargs['params'] == {
+        'condition': 'internet_access', 'outcome': 'diabetes', 'state': 'GA',
+        'share': 0.1, 'limit': 5}
+
+
+def test_describe_and_helpers():
+    from src.frontend import insights
+
+    housing = {'name': 'Affordable Housing'}
+    diabetes = {'name': 'Diabetes among adults'}
+    assert 'no clear link' in insights.describe(0.05, housing, diabetes)
+    assert 'strong link' in insights.describe(-0.6, housing, diabetes)
+    assert 'lower diabetes' in insights.describe(-0.6, housing, diabetes)
+    assert 'moderate' in insights.describe(0.35, housing, diabetes)
+    assert 'weak' in insights.describe(0.2, housing, diabetes)
+    assert 'Not enough' in insights.describe(None, housing, diabetes)

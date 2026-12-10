@@ -105,14 +105,44 @@ See [`docs/performance_report.md`](docs/performance_report.md).
 Follows the project design doc.
 
 ```
-├── docs/                  # api.md, performance_report.md
-├── scripts/               # load_data.py, measure_perf.py (backend)
+├Final Project/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                  # GitHub Actions: flake8 + pytest on pushes and PRs
+├── data/                           # only on your Mac, never committed
+│   ├── raw/
+│   │   ├── places_tract_2025_ga.csv        # CDC PLACES, Georgia
+│   │   ├── igs_ga_2024.xlsx                # Mastercard export, Georgia 2024
+│   │   └── tab20_tract20_tract10_st13.txt  # Census relationship file (no longer used)
+│   └── health.db                   # built by load_data.py
+├── docs/
+│   ├── api.md                      # every endpoint, with examples and error codes
+│   ├── performance_report.md       # 300-word report, before/after timings
+│   └── screenshots/
+│       ├── dashboard_depression_highest.png
+│       └── dashboard_depression_lowest.png
+├── scripts/
+│   ├── load_data.py                # raw CSV/XLSX → SQLite, prints match report
+│   └── measure_perf.py             # endpoint timing for the performance report
 ├── src/
-│   ├── backend/           # FastAPI, SQLite, Cloud Storage (Jacob)
-│   └── frontend/          # Streamlit dashboard (Jeremiah)
+│   ├── backend/
+│   │   ├── init.py
+│   │   ├── db.py                   # SQLite connection, schema, queries
+│   │   ├── main.py                 # FastAPI app and all 9 endpoints
+│   │   ├── models.py               # Pydantic request/response models
+│   │   └── storage.py              # Google Cloud Storage wrapper
+│   └── frontend/
+│       ├── init.py
+│       ├── api_client.py           # the only file that calls the API
+│       └── app.py                  # Streamlit dashboard
 ├── tests/
-├── .env.example           # variable names only
+│   ├── conftest.py                 # temp database, fake bucket, test client
+│   ├── test_backend.py             # 52 tests: loader, endpoints, storage
+│   └── test_frontend.py            # 14 tests: API client + dashboard
+├── .env                            # only on your Mac, never committed
+├── .env.example                    # variable names, no values
 ├── .gitignore
+├── pytest.ini
 ├── README.md
 └── requirements.txt
 ```
