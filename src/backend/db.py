@@ -148,3 +148,33 @@ def update_dataset(conn, dataset_id, changes):
 def delete_dataset(conn, dataset_id):
     conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
     conn.commit()
+
+
+def measures_by_category(conn):
+    rows = conn.execute("SELECT code, category FROM measures").fetchall()
+    return {row["code"]: row["category"] for row in rows}
+
+
+def tract_matrix(conn, measures, state=None):
+    """One row per tract with a value for each requested measure (missing ones omitted)."""
+    placeholders = ", ".join("?" for _ in measures)
+    sql = (
+        "SELECT t.geoid, t.county_fips, t.population, v.measure_code, v.value "
+        "FROM tracts t JOIN tract_values v ON v.geoid = t.geoid "
+        f"WHERE v.measure_code IN ({placeholders})"
+    )
+    params = list(measures)
+    if state is not None:
+        sql += " AND t.state = ?"
+        params.append(state)
+    sql += " ORDER BY t.geoid, v.year"
+    tracts = {}
+    for row in conn.execute(sql, params):
+        tract = tracts.setdefault(row["geoid"], {
+            "geoid": row["geoid"],
+            "county_fips": row["county_fips"],
+            "population": row["population"],
+            "values": {},
+        })
+        tract["values"][row["measure_code"]] = row["value"]
+    return list(tracts.values())

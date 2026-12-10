@@ -58,3 +58,53 @@ class DatasetUpdate(BaseModel):
         if self.source is None and self.description is None:
             raise ValueError("Give source, description or both")
         return self
+
+
+class TractRow(BaseModel):
+    geoid: str
+    county_fips: str
+    population: Optional[int] = None
+    values: Dict[str, float]
+
+
+class TractMatrix(BaseModel):
+    state: Optional[str] = None
+    measures: List[str]
+    count: int
+    results: List[TractRow]
+
+
+class Correlation(BaseModel):
+    condition: str
+    outcome: str
+    n: int
+    r: Optional[float] = None
+    r_controlled: Optional[float] = None
+    r_weighted: Optional[float] = None
+
+
+class CorrelationList(BaseModel):
+    state: Optional[str] = None
+    controls: List[str]
+    count: int
+    results: List[Correlation]
+
+
+class PriorityTract(BaseModel):
+    geoid: str
+    county_fips: str
+    population: Optional[int] = None
+    condition_value: float
+    outcome_value: float
+    condition_percentile: float
+    outcome_percentile: float
+    need_score: float
+
+
+class PriorityList(BaseModel):
+    condition: str
+    outcome: str
+    state: Optional[str] = None
+    share: float
+    count: int
+    results: List[PriorityTract]
